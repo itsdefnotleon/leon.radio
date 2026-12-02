@@ -47,7 +47,6 @@ async function tick() {
       if (res.ok) np[s.shortcode] = await res.json();
     } catch { /* keep the last good payload */ }
   }));
-  refreshDockArt();
   if (current) paint();
 }
 
@@ -56,6 +55,11 @@ const songOf = sc => np[sc]?.now_playing?.song || {};
 function bestMount(s) {
   const m = s.mounts || [];
   return m.find(x => x.is_default) || m[0] || null;
+}
+
+// Station logo: public media-art endpoint, media_id 1.
+function stationArt(s) {
+  return `${BASE}/api/station/${encodeURIComponent(s.id ?? s.shortcode)}/art/1`;
 }
 
 function streamUrl(s) {
@@ -72,18 +76,12 @@ function buildDock() {
     const b = document.createElement('button');
     b.className = 'st';
     b.dataset.sc = s.shortcode;
-    b.innerHTML = `<img id="dart-${cssId(s.shortcode)}" alt="" src="${avatar(s.name)}">
+    b.innerHTML = `<img id="dart-${cssId(s.shortcode)}" alt="" loading="lazy"
+                        src="${stationArt(s)}"
+                        onerror="this.onerror=null;this.src='${avatar(s.name)}'">
                    <span class="st-name">${esc(s.name)}</span>`;
     b.onclick = () => select(s.shortcode);
     dock.appendChild(b);
-  }
-}
-
-function refreshDockArt() {
-  for (const s of stations) {
-    const img = el(`dart-${cssId(s.shortcode)}`);
-    const art = songOf(s.shortcode).art;
-    if (img && art && img.src !== art) img.src = art;
   }
 }
 
@@ -115,7 +113,7 @@ function paint() {
   const n = data.listeners?.unique ?? data.listeners?.total;
   el('listeners').textContent = typeof n === 'number' ? `${n} listening` : '';
 
-  const art = song.art || avatar(s.name);
+  const art = song.art || stationArt(s);
   if (el('art').src !== art) {
     el('art').src = art;
     el('bg-art').style.backgroundImage = `url("${art}")`;
@@ -163,6 +161,12 @@ function togglePlay() {
   if (!audio.src) { play(); return; }
   audio.paused ? audio.play().catch(() => {}) : audio.pause();
 }
+
+el('art').onerror = () => {
+  const s = stations.find(x => x.shortcode === current);
+  el('art').onerror = null;
+  el('art').src = avatar(s ? s.name : '?');
+};
 
 el('play').onclick = togglePlay;
 el('vol').oninput = e => { audio.volume = parseFloat(e.target.value); audio.muted = false; syncVolIcon(); };
