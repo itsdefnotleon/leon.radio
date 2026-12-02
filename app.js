@@ -1,82 +1,61 @@
-// itsdefnotleon radio — stations loaded live from AzuraCast
+// leon.radio — stations loaded live from the AzuraCast API
 const BASE = 'https://live.itsdefnotleon.qzz.io';
-const REFRESH_MS = 15000;
+const REFRESH_MS = 12000;
 
 const el = id => document.getElementById(id);
-const grid = el('grid');
-const statusBox = el('status');
 const audio = el('audio');
-const player = el('player');
 
 let stations = [];
+let np = {};        // shortcode -> nowplaying payload
 let current = null; // shortcode
-
-/* ---------- boot ---------- */
 
 init();
 
+/* ---------- boot ---------- */
+
 async function init() {
+  startClock();
   try {
     const res = await fetch(`${BASE}/api/stations`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     stations = (await res.json()).filter(s => s.is_public !== false);
-    if (!stations.length) throw new Error('no public stations returned');
-    render();
-    statusBox.textContent = `${stations.length} station${stations.length > 1 ? 's' : ''} online`;
-    tick();
+    if (!stations.length) throw new Error('the API returned no public stations');
+
+    buildDock();
+    await tick();
+
+    current = stations[0].shortcode;
+    el('boot').hidden = true;
+    el('hero').hidden = false;
+    paint();
+
     setInterval(tick, REFRESH_MS);
   } catch (err) {
-    statusBox.className = 'status error';
-    statusBox.textContent = `Couldn't load the station list (${err.message}).`;
+    el('boot').hidden = true;
+    const box = el('error');
+    box.hidden = false;
+    box.textContent = `Couldn't reach the station list (${err.message}). It may be a CORS block or the server being down.`;
   }
 }
 
-/* ---------- render ---------- */
+/* ---------- data ---------- */
 
-function render() {
-  grid.innerHTML = '';
-  for (const s of stations) {
-    const card = document.createElement('article');
-    card.className = 'card';
-    card.id = `card-${s.shortcode}`;
-
-    const best = bestMount(s);
-    const quality = best ? `${best.format?.toUpperCase() || ''} ${best.bitrate || ''}kbps`.trim() : '';
-
-    card.innerHTML = `
-      <div class="card-head">
-        <img class="art" id="art-${s.shortcode}" alt="" src="${placeholder(s.name)}">
-        <div>
-          <h2 class="card-name">${esc(s.name)}</h2>
-          <p class="card-desc">${esc(s.description || quality || 'Live stream')}</p>
-        </div>
-      </div>
-      <div class="np" id="np-${s.shortcode}">
-        <div class="np-label">Now playing</div>
-        <div class="np-title">…</div>
-      </div>
-      <div class="card-foot">
-        <button class="btn" data-play="${esc(s.shortcode)}">▶ Listen</button>
-        <span class="listeners" id="li-${s.shortcode}"></span>
-      </div>
-      <div class="links">
-        ${s.playlist_m3u_url ? `<a href="${esc(s.playlist_m3u_url)}">M3U</a>` : ''}
-        ${s.playlist_pls_url ? `<a href="${esc(s.playlist_pls_url)}">PLS</a>` : ''}
-        ${s.public_player_url ? `<a href="${esc(s.public_player_url)}" target="_blank" rel="noopener">Web player</a>` : ''}
-      </div>`;
-    grid.appendChild(card);
-  }
-
-  grid.addEventListener('click', e => {
-    const btn = e.target.closest('[data-play]');
-    if (btn) toggle(btn.dataset.play);
-  });
+async function tick() {
+  await Promise.all(stations.map(async s => {
+    try {
+      const res = await fetch(`${BASE}/api/nowplaying/${encodeURIComponent(s.shortcode)}`, { cache: 'no-store' });
+      if (res.ok) np[s.shortcode] = await res.json();
+    } catch { /* keep the last good payload */ }
+  }));
+  refreshDockArt();
+  if (current) paint();
 }
+
+const songOf = sc => np[sc]?.now_playing?.song || {};
 
 function bestMount(s) {
-  const mounts = s.mounts || [];
-  if (!mounts.length) return null;
-  return mounts.find(m => m.is_default) || mounts[0];
+  const m = s.mounts || [];
+  return m.find(x => x.is_default) || m[0] || null;
 }
 
 function streamUrl(s) {
@@ -84,96 +63,164 @@ function streamUrl(s) {
   return (m && m.url) || s.listen_url;
 }
 
-/* ---------- now playing ---------- */
+/* ---------- dock ---------- */
 
-async function tick() {
-  await Promise.all(stations.map(async s => {
-    try {
-      const res = await fetch(`${BASE}/api/nowplaying/${encodeURIComponent(s.shortcode)}`, { cache: 'no-store' });
-      if (!res.ok) return;
-      paint(s, await res.json());
-    } catch { /* keep last known state */ }
-  }));
+function buildDock() {
+  const dock = el('dock');
+  dock.innerHTML = '';
+  for (const s of stations) {
+    const b = document.createElement('button');
+    b.className = 'st';
+    b.dataset.sc = s.shortcode;
+    b.innerHTML = `<img id="dart-${cssId(s.shortcode)}" alt="" src="${avatar(s.name)}">
+                   <span class="st-name">${esc(s.name)}</span>`;
+    b.onclick = () => select(s.shortcode);
+    dock.appendChild(b);
+  }
 }
 
-function paint(s, data) {
-  const np = data.now_playing?.song || {};
-  const box = el(`np-${s.shortcode}`);
-  const live = data.live?.is_live ? data.live.streamer_name : null;
-
-  if (box) {
-    if (!data.is_online) {
-      box.innerHTML = `<div class="offline">Offline</div>`;
-    } else {
-      box.innerHTML = `
-        <div class="np-label">${live ? `Live — ${esc(live)}` : 'Now playing'}</div>
-        <div class="np-title">${esc(np.title || 'Unknown track')}</div>
-        <div class="np-artist">${esc(np.artist || '')}</div>`;
-    }
+function refreshDockArt() {
+  for (const s of stations) {
+    const img = el(`dart-${cssId(s.shortcode)}`);
+    const art = songOf(s.shortcode).art;
+    if (img && art && img.src !== art) img.src = art;
   }
-
-  const art = el(`art-${s.shortcode}`);
-  if (art && np.art) art.src = np.art;
-
-  const li = el(`li-${s.shortcode}`);
-  const n = data.listeners?.unique ?? data.listeners?.total;
-  if (li) li.textContent = (typeof n === 'number') ? `${n} listening` : '';
-
-  if (current === s.shortcode) paintPlayer(s, np);
 }
 
-/* ---------- player ---------- */
+function markDock() {
+  document.querySelectorAll('.st').forEach(b =>
+    b.classList.toggle('active', b.dataset.sc === current));
+}
 
-function toggle(shortcode) {
-  if (current === shortcode) {
-    audio.paused ? audio.play() : audio.pause();
-    return;
-  }
-  const s = stations.find(x => x.shortcode === shortcode);
+/* ---------- hero ---------- */
+
+function paint() {
+  const s = stations.find(x => x.shortcode === current);
   if (!s) return;
+  const data = np[current] || {};
+  const song = songOf(current);
+  const live = data.live?.is_live ? data.live.streamer_name : null;
+  const online = data.is_online !== false;
 
-  current = shortcode;
-  audio.src = streamUrl(s) + (streamUrl(s).includes('?') ? '&' : '?') + 'cache=' + Date.now();
-  audio.volume = parseFloat(el('p-vol').value);
+  el('station-name').textContent = live ? `${s.name} — ${live}` : s.name;
+
+  const title = online ? (song.title || s.name) : 'Offline';
+  const t = el('title');
+  if (t.textContent !== title) {
+    t.textContent = title;
+    t.classList.toggle('roll', title.length > 26);
+  }
+  el('artist').textContent = online ? (song.artist || '') : (s.description || '');
+
+  const n = data.listeners?.unique ?? data.listeners?.total;
+  el('listeners').textContent = typeof n === 'number' ? `${n} listening` : '';
+
+  const art = song.art || avatar(s.name);
+  if (el('art').src !== art) {
+    el('art').src = art;
+    el('bg-art').style.backgroundImage = `url("${art}")`;
+  }
+
+  const next = data.playing_next?.song;
+  el('upnext').innerHTML = next
+    ? `<span>Up next</span><b>${esc(next.title)}</b>${next.artist ? ' · ' + esc(next.artist) : ''}`
+    : '';
+
+  const m3u = el('chip-m3u');
+  if (s.playlist_m3u_url) { m3u.href = s.playlist_m3u_url; m3u.hidden = false; } else m3u.hidden = true;
+  const pub = el('chip-player');
+  if (s.public_player_url) { pub.href = s.public_player_url; pub.hidden = false; } else pub.hidden = true;
+
+  const onair = el('onair');
+  const playing = current && !audio.paused && audio.src;
+  onair.classList.toggle('live', !!playing);
+  el('bars').classList.toggle('on', !!playing);
+
+  markDock();
+  if (!el('history').hidden) renderHistory();
+}
+
+/* ---------- playback ---------- */
+
+function select(sc) {
+  if (sc === current) { togglePlay(); return; }
+  current = sc;
+  paint();
+  play();
+}
+
+function play() {
+  const s = stations.find(x => x.shortcode === current);
+  if (!s) return;
+  const url = streamUrl(s);
+  if (!url) return;
+  audio.src = url + (url.includes('?') ? '&' : '?') + '_=' + Date.now();
+  audio.volume = parseFloat(el('vol').value);
   audio.play().catch(() => {});
-
-  player.hidden = false;
-  el('p-station').textContent = s.name;
-  el('p-title').textContent = 'Connecting…';
-  el('p-artist').textContent = '';
-  el('p-art').hidden = true;
-  markButtons();
-  tick();
 }
 
-function paintPlayer(s, np) {
-  el('p-station').textContent = s.name;
-  el('p-title').textContent = np.title || s.name;
-  el('p-artist').textContent = np.artist || '';
-  const pa = el('p-art');
-  if (np.art) { pa.src = np.art; pa.hidden = false; }
+function togglePlay() {
+  if (!audio.src) { play(); return; }
+  audio.paused ? audio.play().catch(() => {}) : audio.pause();
 }
 
-function markButtons() {
-  document.querySelectorAll('[data-play]').forEach(b => {
-    const on = b.dataset.play === current && !audio.paused;
-    b.classList.toggle('playing', on);
-    b.textContent = on ? '❚❚ Playing' : '▶ Listen';
-    b.closest('.card')?.classList.toggle('active', b.dataset.play === current);
-  });
-  el('p-toggle').textContent = audio.paused ? '▶' : '❚❚';
+el('play').onclick = togglePlay;
+el('vol').oninput = e => { audio.volume = parseFloat(e.target.value); audio.muted = false; syncVolIcon(); };
+el('mute').onclick = () => { audio.muted = !audio.muted; syncVolIcon(); };
+
+function syncVolIcon() {
+  el('mute').textContent = (audio.muted || audio.volume === 0) ? '🔇' : '🔊';
 }
 
-el('p-toggle').onclick = () => { audio.paused ? audio.play() : audio.pause(); };
-el('p-vol').oninput = e => { audio.volume = parseFloat(e.target.value); };
-el('p-close').onclick = () => {
-  audio.pause(); audio.removeAttribute('src'); audio.load();
-  current = null; player.hidden = true; markButtons();
-};
-audio.addEventListener('play', markButtons);
-audio.addEventListener('pause', markButtons);
+audio.addEventListener('play', () => { el('play').innerHTML = '<span>❚❚</span>'; paint(); });
+audio.addEventListener('pause', () => { el('play').innerHTML = '<span class="ico-play">▶</span>'; paint(); });
 audio.addEventListener('error', () => {
-  if (current) el('p-title').textContent = 'Stream error — try again';
+  if (audio.src) el('artist').textContent = 'Stream error — try another station';
+});
+
+/* ---------- history ---------- */
+
+el('chip-history').onclick = () => {
+  const box = el('history');
+  box.hidden = !box.hidden;
+  el('chip-history').classList.toggle('on', !box.hidden);
+  if (!box.hidden) renderHistory();
+};
+
+function renderHistory() {
+  const items = (np[current]?.song_history || []).slice(0, 8);
+  const list = el('history-list');
+  list.innerHTML = items.length
+    ? items.map(h => `<li>
+        <img alt="" src="${esc(h.song?.art || avatar(h.song?.title || '?'))}">
+        <span>${esc(h.song?.title || 'Unknown')}</span>
+        <span class="h-artist">${esc(h.song?.artist || '')}</span>
+      </li>`).join('')
+    : '<li>No history yet for this station.</li>';
+}
+
+/* ---------- chrome ---------- */
+
+function startClock() {
+  const paintClock = () => {
+    el('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+  paintClock();
+  setInterval(paintClock, 10000);
+}
+
+el('btn-full').onclick = () => {
+  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+};
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,textarea')) return;
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+    const i = stations.findIndex(s => s.shortcode === current);
+    const d = e.code === 'ArrowRight' ? 1 : -1;
+    select(stations[(i + d + stations.length) % stations.length].shortcode);
+  }
 });
 
 /* ---------- utils ---------- */
@@ -183,11 +230,16 @@ function esc(v) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function placeholder(name) {
+function cssId(v) { return String(v).replace(/[^a-z0-9_-]/gi, '_'); }
+
+function avatar(name) {
   const letter = esc((name || '?').replace(/^\W+/, '').charAt(0).toUpperCase() || '#');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
-    <rect width="120" height="120" fill="#1c1c28"/>
-    <text x="50%" y="50%" dy=".35em" text-anchor="middle" fill="#ff3d7f"
-      font-family="sans-serif" font-size="56" font-weight="bold">${letter}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2a1d26"/><stop offset="1" stop-color="#1a1a26"/>
+    </linearGradient></defs>
+    <rect width="200" height="200" fill="url(#g)"/>
+    <text x="50%" y="52%" dy=".35em" text-anchor="middle" fill="#ff4d6d"
+      font-family="sans-serif" font-size="96" font-weight="bold">${letter}</text></svg>`;
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }

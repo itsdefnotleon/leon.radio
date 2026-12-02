@@ -30,9 +30,18 @@ the station list is fetched at runtime from
 
 | File | What it does |
 |---|---|
-| `index.html` | Shell + sticky bottom player |
-| `style.css` | Dark theme, CSS vars at the top if you want to re-colour |
+| `index.html` | Hero now-playing block + station dock |
+| `style.css` | Dark theme; CSS vars at the top if you want to re-colour |
 | `app.js` | Fetches stations, polls now-playing, drives the `<audio>` element |
+
+## Layout
+
+One full-screen "now playing" hero: album art, track, artist, play/volume,
+up-next and a collapsible recently-played list. Every station sits in a dock
+along the bottom — click to switch. The background is the current artwork,
+blurred, so the page re-colours itself with whatever is on air.
+
+Keyboard: `space` play/pause, `←` `→` previous/next station.
 
 ## Notes
 
