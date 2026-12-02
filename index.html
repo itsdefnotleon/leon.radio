@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>itsdefnotleon — radio</title>
+<meta name="description" content="Live internet radio stations by itsdefnotleon.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1>itsdefnotleon<span class="dot">.</span>radio</h1>
+    <p class="tagline">Everything live, all the time.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="status" class="status">Loading stations…</div>
+  <section id="grid" class="grid" aria-live="polite"></section>
+</main>
+
+<div id="player" class="player" hidden>
+  <div class="player-inner wrap">
+    <img id="p-art" class="p-art" alt="" hidden>
+    <div class="p-meta">
+      <div id="p-station" class="p-station"></div>
+      <div id="p-title" class="p-title">—</div>
+      <div id="p-artist" class="p-artist"></div>
+    </div>
+    <div class="p-controls">
+      <button id="p-toggle" class="btn-play" aria-label="Play or pause">▶</button>
+      <input id="p-vol" class="vol" type="range" min="0" max="1" step="0.01" value="0.9" aria-label="Volume">
+      <button id="p-close" class="btn-close" aria-label="Close player">✕</button>
+    </div>
+  </div>
+</div>
+
+<audio id="audio" preload="none" crossorigin="anonymous"></audio>
+
+<footer class="wrap foot">
+  <p>Stations loaded live from <code>live.itsdefnotleon.qzz.io</code>.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
